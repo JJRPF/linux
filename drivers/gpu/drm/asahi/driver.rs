@@ -50,6 +50,8 @@ pub(crate) struct AsahiPlatformDriverData<'bound> {
     _reg: drm::Registration<'bound, AsahiDrmDriver>,
     /// The G17 GPU, whose coprocessors must be stopped when the driver is unbound.
     g17: Option<Arc<g17::Gpu>>,
+    legacy: Option<Arc<dyn gpu::Gpu>>,
+    asc: Option<regs::AscControl<'bound>>,
     #[cfg(CONFIG_DRM_ASAHI_G16)]
     pub(crate) g16: Option<Arc<crate::g16::Gpu>>,
     m3: Option<M3Backend>,
@@ -286,9 +288,15 @@ unsafe extern "C" fn sleep_prepare(dev: *mut bindings::device) -> core::ffi::c_i
     if !deep {
         return 0;
     }
-    match data.g17.as_ref() {
-        Some(gpu) => kernel::error::from_result(|| gpu.sleep_prepare().map(|_| 0)),
-        None => EBUSY.to_errno(),
+    if let Some(gpu) = data.g17.as_ref() {
+        kernel::error::from_result(|| gpu.sleep_prepare().map(|_| 0))
+    // SAFETY: Reads a flag the sleep driver sets before any device's prepare.
+    } else if unsafe { bindings::apple_sleep_dry_run() } {
+        0
+    } else if let Some(gpu) = data.legacy.as_ref() {
+        kernel::error::from_result(|| gpu.sleep_prepare().map(|_| 0))
+    } else {
+        EBUSY.to_errno()
     }
 }
 
@@ -362,6 +370,8 @@ unsafe extern "C" fn sleep_complete(dev: *mut bindings::device) {
     }
     if let Some(gpu) = data.g17.as_ref() {
         gpu.sleep_complete();
+    } else if let (Some(gpu), Some(asc)) = (data.legacy.as_ref(), data.asc.as_ref()) {
+        gpu.sleep_complete(&|| asc.start_cpu());
     }
 }
 
@@ -496,7 +506,8 @@ impl platform::Driver for AsahiPlatformDriver {
         resources.init_mmio()?;
 
         // Start the coprocessor CPU, so UAT can initialize the handoff
-        regs::Resources::start_cpu(pdev)?;
+        let asc = regs::AscControl::new(pdev)?;
+        asc.start_cpu();
 
         let drm = drm::UnregisteredDevice::<AsahiDrmDriver>::new(pdev, Ok(()))?;
         // SAFETY: Every adapter calls close_binding in unbind before devres;
@@ -534,6 +545,7 @@ impl platform::Driver for AsahiPlatformDriver {
 
         let stats = gpu.stats_snapshot();
         let debug_stats = gpu.raw_stats_snapshot();
+        let legacy = Some(gpu.clone());
         let data = try_pin_init!(AsahiDrmRegistrationData { gpu, resources });
 
         // SAFETY: `reg` is stored in `AsahiPlatformDriverData` and dropped when the driver is
@@ -562,6 +574,8 @@ impl platform::Driver for AsahiPlatformDriver {
             _device: reg.device().into(),
             _reg: reg,
             g17: None,
+            legacy,
+            asc: Some(asc),
             m3: None,
             #[cfg(CONFIG_DRM_ASAHI_G14_V27_2)]
             g14_v27_2: None,
@@ -608,6 +622,8 @@ impl AsahiPlatformDriver {
             _device: reg.device().into(),
             _reg: reg,
             g17: None,
+            legacy: None,
+            asc: None,
             #[cfg(CONFIG_DRM_ASAHI_G16)]
             g16: None,
             m3: None,
@@ -644,6 +660,8 @@ impl AsahiPlatformDriver {
             _device: reg.device().into(),
             _reg: reg,
             g17: None,
+            legacy: None,
+            asc: None,
             m3: None,
             #[cfg(CONFIG_DRM_ASAHI_G14_V27_2)]
             g14_v27_2: None,
@@ -688,6 +706,8 @@ impl AsahiPlatformDriver {
             _device: reg.device().into(),
             _reg: reg,
             g17: None,
+            legacy: None,
+            asc: None,
             m3: Some(backend),
             #[cfg(CONFIG_DRM_ASAHI_G14_V27_2)]
             g14_v27_2: None,
@@ -771,6 +791,8 @@ impl AsahiPlatformDriver {
             _device: reg.device().into(),
             _reg: reg,
             g17: Some(gpu),
+            legacy: None,
+            asc: None,
             m3: None,
             #[cfg(CONFIG_DRM_ASAHI_G14_V27_2)]
             g14_v27_2: None,
@@ -820,6 +842,8 @@ impl AsahiPlatformDriver {
             _device: reg.device().into(),
             _reg: reg,
             g17: None,
+            legacy: None,
+            asc: None,
             m3: None,
             #[cfg(CONFIG_DRM_ASAHI_G14_V27_2)]
             g14_v27_2: None,
@@ -862,6 +886,8 @@ impl AsahiPlatformDriver {
             _device: reg.device().into(),
             _reg: reg,
             g17: None,
+            legacy: None,
+            asc: None,
             m3: None,
             #[cfg(CONFIG_DRM_ASAHI_G14_V27_2)]
             g14_v27_2: None,
