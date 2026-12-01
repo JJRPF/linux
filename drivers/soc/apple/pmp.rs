@@ -1138,6 +1138,12 @@ const HW_CFG_T6030: PmpHwConfig = PmpHwConfig {
     commit_cpu_down: false,
 };
 
+/// T6020: keep PMP SRAM (1 MiB) across a real sleep, matching Aura/macOS.
+const HW_CFG_T6020: PmpHwConfig = PmpHwConfig {
+    sram_backup: Some((0, 0x100000)),
+    ..HW_CFG_DEFAULT
+};
+
 impl Drop for PmpDriver {
     fn drop(&mut self) {
         // SAFETY: The Arc remains live until unregister has joined any caller.
@@ -1157,6 +1163,7 @@ kernel::of_device_table!(
         (of::DeviceId::new(c"apple,t6041-pmp-v2"), &HW_CFG_T6041),
         (of::DeviceId::new(c"apple,t6050-pmp-v2"), &HW_CFG_T6050),
         (of::DeviceId::new(c"apple,t6030-pmp-v2"), &HW_CFG_T6030),
+        (of::DeviceId::new(c"apple,t6020-pmp-v2"), &HW_CFG_T6020),
         (of::DeviceId::new(c"apple,t6000-pmp-v2"), &HW_CFG_DEFAULT),
     ]
 );

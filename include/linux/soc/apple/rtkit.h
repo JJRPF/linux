@@ -344,6 +344,10 @@ void apple_rtkit_mailbox_off(struct apple_rtkit *rtk);
  */
 int apple_rtkit_sleep_idle_polled(struct apple_rtkit *rtk, void __iomem *cpu_control,
 				  unsigned int *us);
+extern u8 apple_rtkit_polled_fail_stage;
+extern u8 apple_rtkit_polled_fail_seen;
+extern u8 apple_rtkit_polled_fail_ep;
+extern u8 apple_rtkit_polled_fail_status;
 
 /*
  * Only the mailbox's receive bit, for the moment before that co-processor's run bit

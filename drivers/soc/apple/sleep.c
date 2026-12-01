@@ -742,6 +742,8 @@ struct apple_sleep_soc {
 	u32 aon_wdt_sleep;
 	/* The PMU on the sleep's SPMI bus, and the byte it is told the AP sleeps with */
 	u8 pmu_usid;
+	/* Optional: a legacy scratch byte each step is also written to, kept across a SoC reset */
+	u16 pmu_note_mirror;
 	u16 pmu_sleep_reg;
 	u8 pmu_sleep_val;
 	/* The SPMI response-vector enables the sleep runs with */
@@ -853,6 +855,8 @@ struct apple_sleep_soc {
 	 * bit 2), which apple_wdt also drives: the one it had is put back at .end.
 	 */
 	bool wdt_wd1;
+	/* M2 cores: Aura leaves HID4/EHID4 DISABLE_DC_MVA and DISABLE_DC_SW_L2_OPS set, which turns dc cvac into a no-op */
+	bool hid4_unblock;
 	/* The SMC gets pmVC and WKTP before slpa (gen 1, as t6000 has them) */
 	bool smc_gen1_keys;
 	/* Live coprocessors with DRAM buffers require WAKE_SLP_DDR across sleep. */
@@ -5518,6 +5522,8 @@ static void sleep_note_at(struct apple_sleep *s, u8 off, u8 val)
 static void sleep_note(struct apple_sleep *s, u8 step)
 {
 	sleep_note_at(s, 1, step);
+	if (s && s->soc->pmu_note_mirror && sleep_notes_on(s))
+		sleep_pmu_write(s, s->soc->pmu_note_mirror, step);
 }
 
 void apple_sleep_note_sub(u8 step)
@@ -6053,6 +6059,35 @@ static bool sleep_v27_selected_for(struct apple_sleep *s);
 static void t8142_last_mile(struct apple_sleep *s);
 static void t8142_post_commit_probe(struct apple_sleep *s, unsigned int ms);
 
+#define SLEEP_SYS_HID4			sys_reg(3, 0, 15, 4, 0)
+#define SLEEP_SYS_EHID4			sys_reg(3, 0, 15, 4, 1)
+#define SLEEP_HID4_DISABLE_DC_MVA	BIT_ULL(11)
+#define SLEEP_HID4_DISABLE_DC_SW_L2	BIT_ULL(44)
+#define SLEEP_MPIDR_P_CORE		BIT(16)
+
+/*
+ * The commit's cleans reach the PoC only with the maintenance ops enabled. Left cleared to the deep WFI:
+ * the commit does not return, and the cores come back through Aura's own setup.
+ */
+static void sleep_hid4_unblock_clean(struct apple_sleep *s)
+{
+	u64 mask = SLEEP_HID4_DISABLE_DC_MVA | SLEEP_HID4_DISABLE_DC_SW_L2;
+
+	if (!s->soc->hid4_unblock)
+		return;
+	if (read_cpuid_mpidr() & SLEEP_MPIDR_P_CORE)
+		write_sysreg_s(read_sysreg_s(SLEEP_SYS_HID4) & ~mask, SLEEP_SYS_HID4);
+	else
+		write_sysreg_s(read_sysreg_s(SLEEP_SYS_EHID4) & ~mask, SLEEP_SYS_EHID4);
+	isb();
+	dcache_clean_poc((unsigned long)s, (unsigned long)(s + 1));
+	dcache_clean_poc((unsigned long)_text, (unsigned long)__init_begin);
+	dcache_clean_poc((unsigned long)__init_end, (unsigned long)_end);
+	dcache_clean_poc((unsigned long)sleep_save_stash,
+			 (unsigned long)sleep_save_stash + mpidr_hash_size() * sizeof(*sleep_save_stash));
+	dsb(sy);
+}
+
 static int apple_sleep_commit(unsigned long unused)
 {
 	struct apple_sleep *s = apple_sleep;
@@ -6101,6 +6136,7 @@ static int apple_sleep_commit(unsigned long unused)
 	/* aura reads this with the MMU off. */
 	s->resumes_before = READ_ONCE(s->mbox->resumes);
 	WRITE_ONCE(s->mbox->resume_pa, __pa_symbol(s->soc->ops->resume));
+	sleep_hid4_unblock_clean(s);
 	dcache_clean_poc((unsigned long)s->mbox, (unsigned long)(s->mbox + 1));
 	if (s->soc->ops->pre_commit)
 		s->soc->ops->pre_commit(s);
@@ -10512,6 +10548,7 @@ static const struct apple_sleep_soc t8142_sleep_soc = {
 #include "sleep-t8103.h"
 #include "sleep-t8122.h"
 #include "sleep-t8112.h"
+#include "sleep-t6020.h"
 
 /*
  * Qualified profiles expose system sleep. Inventory-only profiles match for a
@@ -10525,6 +10562,7 @@ static const struct of_device_id apple_sleep_of_match[] = {
 	{ .compatible = "apple,t6040-sleep", .data = &t6040_sleep_soc },
 	{ .compatible = "apple,t6050-sleep", .data = &t6050_sleep_soc },
 	{ .compatible = "apple,t6050-j716c-sleep", .data = &t6050_j716c_sleep_soc },
+	{ .compatible = "apple,t6020-sleep", .data = &t6020_sleep_soc },
 	{ .compatible = "apple,t8103-sleep", .data = &t8103_sleep_soc },
 	{ .compatible = "apple,t8112-sleep", .data = &t8112_sleep_soc },
 	{ .compatible = "apple,t8122-sleep", .data = &t8122_sleep_soc },

@@ -3455,12 +3455,18 @@ int apple_rtkit_polled_ap_idle(struct apple_rtkit *rtk, unsigned int *us)
 }
 EXPORT_SYMBOL_GPL(apple_rtkit_polled_ap_idle);
 
+u8 apple_rtkit_polled_fail_stage;
+u8 apple_rtkit_polled_fail_seen;
+u8 apple_rtkit_polled_fail_ep;
+u8 apple_rtkit_polled_fail_status;
+
 int apple_rtkit_sleep_idle_polled(struct apple_rtkit *rtk, void __iomem *cpu_control,
 				  unsigned int *us)
 {
 	unsigned long flags;
 	u64 owed;
-	u32 status;
+	u32 status = 0;
+	u8 fail_stage = 0, fail_status = 0;
 	int ret;
 
 	*us = 0;
@@ -3482,17 +3488,23 @@ int apple_rtkit_sleep_idle_polled(struct apple_rtkit *rtk, void __iomem *cpu_con
 	rtk->polled_seen = 0;
 	ret = apple_rtkit_polled_state(rtk, APPLE_RTKIT_MGMT_SET_AP_PWR_STATE,
 				       &rtk->ap_power_state, us);
-	if (ret)
+	if (ret) {
+		fail_stage = 1;
+		fail_status = rtk->ap_power_state & 0xff;
 		dev_err(rtk->dev, "RTKit: AP IDLE not echoed (%d, AP %u): %u received, last ep %#x %#llx\n",
 			ret, rtk->ap_power_state, rtk->polled_seen, rtk->polled_last.msg1,
 			rtk->polled_last.msg0);
+	}
 	if (!ret) {
 		ret = apple_rtkit_polled_state(rtk, APPLE_RTKIT_MGMT_SET_IOP_PWR_STATE,
 					       &rtk->iop_power_state, us);
-		if (ret)
+		if (ret) {
+			fail_stage = 2;
+			fail_status = rtk->iop_power_state & 0xff;
 			dev_err(rtk->dev, "RTKit: IOP IDLE not acked (%d, IOP %u): %u received, last ep %#x %#llx\n",
 				ret, rtk->iop_power_state, rtk->polled_seen, rtk->polled_last.msg1,
 				rtk->polled_last.msg0);
+		}
 	}
 	if (!ret && READ_ONCE(rtk->ans_hold)) {
 		int i;
@@ -3509,6 +3521,10 @@ int apple_rtkit_sleep_idle_polled(struct apple_rtkit *rtk, void __iomem *cpu_con
 		}
 		if (!ret && status != 0x6e)
 			ret = -ETIMEDOUT;
+		if (ret) {
+			fail_stage = 3;
+			fail_status = status & 0xff;
+		}
 	} else if (!ret && !apple_mbox_ans_idle_status(rtk->mbox, &status)) {
 		int i;
 
@@ -3523,12 +3539,25 @@ int apple_rtkit_sleep_idle_polled(struct apple_rtkit *rtk, void __iomem *cpu_con
 		if (status != 0x6e) {
 			dev_err(rtk->dev, "RTKit: idle status %#x after the idle pair\n", status);
 			ret = -ETIMEDOUT;
+			fail_stage = 3;
+			fail_status = status & 0xff;
 		}
 	} else if (!ret && cpu_control) {
 		ret = readl_poll_timeout_atomic(cpu_control + APPLE_ASC_CPU_STATUS, status,
 						(status & APPLE_ASC_CPU_STATUS_DOWN) ==
 						APPLE_ASC_CPU_STATUS_DOWN,
 						APPLE_RTKIT_POLLED_STEP_US, 5000);
+		if (ret) {
+			fail_stage = 4;
+			fail_status = status & 0xff;
+		}
+	}
+
+	if (ret) {
+		apple_rtkit_polled_fail_stage = fail_stage;
+		apple_rtkit_polled_fail_seen = min_t(unsigned int, rtk->polled_seen, 0xff);
+		apple_rtkit_polled_fail_ep = rtk->polled_last.msg1 & 0xff;
+		apple_rtkit_polled_fail_status = fail_status;
 	}
 
 	spin_lock_irqsave(&rtk->mbox->rx_lock, flags);

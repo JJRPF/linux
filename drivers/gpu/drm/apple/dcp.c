@@ -12319,6 +12319,9 @@ static void dcp_dpms_power_off(struct apple_dcp *dcp)
  * deep sleep. In a sleep dry run the coprocessor is left running and takes
  * the ordinary suspend path instead.
  */
+static bool s2r_cold_13_5 = true;
+module_param(s2r_cold_13_5, bool, 0644);
+
 static bool dcp_sleep_owned(struct apple_dcp *dcp)
 {
 	return IS_ENABLED(CONFIG_APPLE_SOC_SLEEP) && dcp->fw_compat == DCP_FIRMWARE_V_26_6 &&
@@ -12532,6 +12535,23 @@ static int dcp_platform_suspend(struct device *dev)
 		return 0;
 	if (pm_suspend_via_firmware() && dcp_sleep_owned(dcp))
 		return dcp_v26_sleep_suspend(dcp);
+	if (pm_suspend_via_firmware() && s2r_cold_13_5 &&
+	    dcp->fw_compat == DCP_FIRMWARE_V_13_5 && !IS_ERR_OR_NULL(dcp->coproc_reg)) {
+		u32 ctrl;
+
+		if (!IS_ERR_OR_NULL(dcp->rtk)) {
+			apple_rtkit_idle_with(dcp->rtk, dcp_secure_port_idle, dcp);
+			apple_rtkit_mailbox_off(dcp->rtk);
+		}
+		WRITE_ONCE(dcp->crashed, true);
+		WRITE_ONCE(dcp->s2r_fw_down, true);
+		WRITE_ONCE(dcp->sleep_cold_stopped, true);
+		dcp_s2r_cpu_stop(dcp);
+		readl_poll_timeout(dcp->coproc_reg + APPLE_DCP_COPROC_CPU_CONTROL, ctrl,
+				   !(ctrl & APPLE_DCP_COPROC_CPU_CONTROL_RUN), 100, 10000);
+		dev_info(dev, "13.5 DCP stopped cold for sleep (ctrl=%#x)\n", ctrl);
+		return 0;
+	}
 	if (pm_suspend_via_firmware() && dcp_is_ext26(dcp) &&
 	    IS_ENABLED(CONFIG_APPLE_SOC_SLEEP) &&
 	    apple_sleep_commit_stops_coprocs() && !apple_sleep_dry_run()) {

@@ -316,7 +316,8 @@ static const struct aic_info aic2_info __initconst = {
 	.irq_cfg	= AIC2_IRQ_CFG,
 
 	.fast_ipi	= true,
-	.local_fast_ipi = true,
+	.local_fast_ipi = true,	/* As AIC3: the configuration goes with the SoC's power in a firmware-driven suspend. */
+	.fw_suspend	= true,
 };
 
 static const struct aic_info aic2_t8112_info __initconst = {
