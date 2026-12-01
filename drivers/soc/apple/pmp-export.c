@@ -2,6 +2,7 @@
 #include <linux/device.h>
 #include <linux/export.h>
 #include <linux/io.h>
+#include <linux/moduleparam.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -234,6 +235,11 @@ static int apple_pmp_commit_prepare(struct device *dev)
 	return 0;
 }
 
+static bool defer_commit = true;
+module_param(defer_commit, bool, 0644);
+MODULE_PARM_DESC(defer_commit,
+		 "Defer PMP idle/stop to the sleep commit stage (0: idle in suspend_late with IRQs enabled)");
+
 static int apple_pmp_suspend_late(struct device *dev)
 {
 	bool at_commit;
@@ -245,9 +251,9 @@ static int apple_pmp_suspend_late(struct device *dev)
 	guard(mutex)(&pmp_lock);
 	if (pmp_device != dev || pmp_asleep)
 		return 0;
-	at_commit = apple_pmp_commit_available(dev);
+	at_commit = READ_ONCE(defer_commit) && apple_pmp_commit_available(dev);
 	/* Idled any earlier, a refusal after it would leave it stopped. */
-	if (!at_commit && apple_sleep_commit_stops_coprocs()) {
+	if (READ_ONCE(defer_commit) && !at_commit && apple_sleep_commit_stops_coprocs()) {
 		dev_err(dev, "no stop at the sleep's commit: refusing the sleep\n");
 		return -EBUSY;
 	}
