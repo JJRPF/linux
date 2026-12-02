@@ -31,6 +31,7 @@
 #include <linux/compiler.h>
 #include <linux/moduleparam.h>
 #include <linux/fs.h>
+#include <linux/soc/apple/sleep.h>
 
 #include "power.h"
 
@@ -591,9 +592,13 @@ int suspend_devices_and_enter(suspend_state_t state)
 static void suspend_finish(void)
 {
 	suspend_thaw_processes();
+	apple_sleep_note_step(0x85);
 	filesystems_thaw();
+	apple_sleep_note_step(0x86);
 	pm_notifier_call_chain(PM_POST_SUSPEND);
+	apple_sleep_note_step(0x87);
 	pm_restore_console();
+	apple_sleep_note_step(0x88);
 }
 
 /**
@@ -650,6 +655,7 @@ static int enter_state(suspend_state_t state)
 	trace_suspend_resume(TPS("suspend_enter"), state, false);
 	pm_pr_dbg("Suspending system (%s)\n", mem_sleep_labels[state]);
 	error = suspend_devices_and_enter(state);
+	apple_sleep_note_step(0x84);
 	/*
 	 * Every device has resumed, but nothing woke the system that user space
 	 * needs to see: go back to sleep with user space still frozen.

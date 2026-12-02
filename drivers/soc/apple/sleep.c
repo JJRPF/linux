@@ -5532,6 +5532,13 @@ void apple_sleep_note_sub(u8 step)
 }
 EXPORT_SYMBOL_GPL(apple_sleep_note_sub);
 
+void apple_sleep_note_step(u8 step)
+{
+	if (apple_sleep)
+		sleep_note(apple_sleep, step);
+}
+EXPORT_SYMBOL_GPL(apple_sleep_note_step);
+
 /*
  * The DRAM-kept wake writes each of these words and gives its switch 171 us to report closed.
  * A domain that went off with BUSY latched holds that poll until WD2 resets the SoC. The PMGR
@@ -7258,11 +7265,19 @@ static void apple_sleep_end(void)
 		/* After apple_wdt's resume: WD1 as user space had it before the sleep */
 		spin_lock_irqsave(&apple_sleep_wdt_lock, flags);
 		if (apple_sleep->wd1_saved) {
-			writel(0, apple_sleep->wdt + WDT_WD1_CTL);
-			writel(0, apple_sleep->wdt + WDT_WD1_COUNT);
-			writel(apple_sleep->wd1_saved_bite, apple_sleep->wdt + WDT_WD1_BITE);
-			writel(apple_sleep->wd1_saved_ctl, apple_sleep->wdt + WDT_WD1_CTL);
+			sleep_note_at(apple_sleep, 2, apple_sleep->wd1_saved_ctl & 0xff);
+			if (apple_sleep->soc->untested) {
+				apple_sleep_set_wd2(apple_sleep, 90);
+			} else {
+				writel(0, apple_sleep->wdt + WDT_WD1_CTL);
+				writel(0, apple_sleep->wdt + WDT_WD1_COUNT);
+				writel(apple_sleep->wd1_saved_bite, apple_sleep->wdt + WDT_WD1_BITE);
+				writel(apple_sleep->wd1_saved_ctl, apple_sleep->wdt + WDT_WD1_CTL);
+			}
 			apple_sleep->wd1_saved = false;
+		} else if (apple_sleep->soc->untested) {
+			sleep_note_at(apple_sleep, 2, 0xff);
+			apple_sleep_set_wd2(apple_sleep, 90);
 		}
 		apple_sleep_wd2_owned = false;
 		spin_unlock_irqrestore(&apple_sleep_wdt_lock, flags);
