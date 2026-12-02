@@ -291,7 +291,7 @@ unsafe extern "C" fn sleep_prepare(dev: *mut bindings::device) -> core::ffi::c_i
     if let Some(gpu) = data.g17.as_ref() {
         kernel::error::from_result(|| gpu.sleep_prepare().map(|_| 0))
     // SAFETY: Reads a flag the sleep driver sets before any device's prepare.
-    } else if unsafe { bindings::apple_sleep_dry_run() } {
+    } else if unsafe { apple_sleep_dry_run() } {
         0
     } else if let Some(gpu) = data.legacy.as_ref() {
         kernel::error::from_result(|| gpu.sleep_prepare().map(|_| 0))
@@ -308,6 +308,7 @@ extern "C" {
         hold_firmware: bool,
     ) -> core::ffi::c_int;
     fn asahi_sleep_pd_resume_noirq(dev: *mut core::ffi::c_void) -> core::ffi::c_int;
+    fn apple_sleep_dry_run() -> bool;
 }
 
 /// Allocates per-device sleep power-domain hold state tied to `dev`'s binding.
