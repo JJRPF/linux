@@ -248,7 +248,8 @@ static int macsmc_rtc_write_ctrl(struct macsmc_rtc *rtc, u8 ctrl)
 	ret = macsmc_rtc_read_u8(rtc->alarm_ctrl, &cur);
 	if (ret)
 		return ret;
-	return macsmc_rtc_write_u8(rtc->alarm_ctrl, (cur & ~RTC_CTRL_ALARM_EN) |
+	return macsmc_rtc_write_u8(rtc->alarm_ctrl,
+				   (cur & ~(RTC_CTRL_ALARM_EN | RTC_CTRL_ALARM_EVENT)) |
 				   (ctrl & RTC_CTRL_ALARM_EN));
 }
 
