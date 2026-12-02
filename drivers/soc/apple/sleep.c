@@ -8258,6 +8258,9 @@ static void apple_sleep_map_pins(struct apple_sleep *s)
 	u32 npins, pin;
 	int i, n;
 
+	if (!np && of_device_is_compatible(s->dev->of_node, "apple,t6020-sleep"))
+		np = of_find_node_by_path("/soc/pinctrl@39b028000");
+
 	s->radio_perst = -1;
 	if (!np)
 		return;
