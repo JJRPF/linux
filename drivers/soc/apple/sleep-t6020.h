@@ -680,6 +680,11 @@ static void t6020_commit_telemetry(struct apple_sleep *s)
 	sleep_pmu_write(s, 0x6015, apple_rtkit_polled_fail_seen);
 	sleep_pmu_write(s, 0x6016, apple_rtkit_polled_fail_ep);
 	sleep_pmu_write(s, 0x6017, apple_rtkit_polled_fail_status);
+	sleep_note_at(s, 4, apple_rtkit_polled_fail_stage ?:
+		      (apple_sleep_coprocs[1].stopped ? 0xaa : 0xbb));
+	sleep_note_at(s, 5, apple_rtkit_polled_fail_seen);
+	sleep_note_at(s, 6, apple_rtkit_polled_fail_ep);
+	sleep_note_at(s, 7, apple_rtkit_polled_fail_status);
 	for (i = 0; i < ARRAY_SIZE(t6020_asc) && i < 4; i++)
 		sleep_pmu_write(s, 0x6019 + i, t->asc_ctrl_pre[i]);
 

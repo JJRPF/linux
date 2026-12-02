@@ -7243,6 +7243,7 @@ static int apple_sleep_begin(suspend_state_t state)
 
 static void apple_sleep_end(void)
 {
+	sleep_note(apple_sleep, 0x82);
 	WRITE_ONCE(sleep_deep_requested, false);
 	sleep_ans_late_release(true);
 	sleep_v27_scope_end();
@@ -7268,6 +7269,7 @@ static void apple_sleep_end(void)
 	} else if (pm_suspend_via_firmware() && !apple_sleep->soc->no_wd2) {
 		apple_sleep_wdt_end(apple_sleep->wdt);
 	}
+	sleep_note(apple_sleep, 0x83);
 }
 
 /*
@@ -7555,6 +7557,7 @@ static void apple_sleep_late_scope_finish(void)
 	sleep_v27_scope_end();
 	/* After device early resume, which consumed the ANS receipt. */
 	sleep_ans_late_release(false);
+	sleep_note(apple_sleep, 0x81);
 }
 
 static int apple_sleep_prepare(void)
@@ -7640,6 +7643,7 @@ static void apple_sleep_report(void)
 		s->soc->ops->finish(s);
 	/* AP ON, then the SMC's wake record and waka, then the PMU's wake steps: macOS's order */
 	apple_sleep_smc_scope_end();
+	sleep_note(s, 0x7f);
 	if (s->soc->ops->pmu_wake)
 		s->soc->ops->pmu_wake(s);
 	sleep_v27_scope_end();
@@ -7709,6 +7713,7 @@ static void apple_sleep_report(void)
 				"PCIe port %d's PHY clocks did not ack after the wake: %d\n",
 				s->apcie_ports[i].idx, s->apcie_ports[i].clk_ret);
 	}
+	sleep_note(s, 0x80);
 }
 
 static int apple_sleep_valid(suspend_state_t state)
