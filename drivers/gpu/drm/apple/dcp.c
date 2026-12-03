@@ -12540,7 +12540,7 @@ static int dcp_platform_suspend(struct device *dev)
 		u32 ctrl;
 
 		if (!IS_ERR_OR_NULL(dcp->rtk)) {
-			apple_rtkit_idle_with(dcp->rtk, dcp_secure_port_idle, dcp);
+			dcp_secure_port_idle(dcp);
 			apple_rtkit_mailbox_off(dcp->rtk);
 		}
 		WRITE_ONCE(dcp->crashed, true);
