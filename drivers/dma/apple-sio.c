@@ -2200,11 +2200,27 @@ static struct dma_chan *sio_dma_of_xlate(struct of_phandle_args *dma_spec,
 	return dma_get_slave_channel(&sio->channels[index].vc.chan);
 }
 
+/*
+ * Only the driver stops this SIO's firmware: the sleep's commit doesn't
+ * (neither stop_at_commit nor commit_stop). Once that firmware has crashed,
+ * it runs nothing, moves no data and nothing restarts it, so suspend has
+ * nothing to stop and resume nothing to restart. A SIO the commit stops keeps
+ * the commit's own handling.
+ */
+static bool sio_crashed_driver_stopped(const struct sio_data *sio)
+{
+	return !sio->hw->stop_at_commit && !sio->hw->commit_stop &&
+	       apple_rtkit_is_crashed(sio->rtk);
+}
+
 static void sio_rtk_crashed(void *cookie, const void *crashlog, size_t crashlog_size)
 {
 	struct sio_data *sio = cookie;
 
 	dev_err(sio->dev, "SIO down (crashed)");
+	/* Nothing restarts it: admit no more work. */
+	if (!sio->hw->stop_at_commit && !sio->hw->commit_stop)
+		WRITE_ONCE(sio->rtk_unavailable, true);
 }
 
 /* The old accounting: a report is the current transfer's. */
@@ -3207,6 +3223,11 @@ static __maybe_unused int sio_suspend(struct device *dev)
 		return 0;
 	if (READ_ONCE(sio->removing))
 		return -EBUSY;
+	/* Nothing to stop; record it as stopped, so nothing touches its mailbox. */
+	if (sio_crashed_driver_stopped(sio)) {
+		WRITE_ONCE(sio->rpm_stopped, true);
+		return 0;
+	}
 
 	for (i = 0; i < sio->nchannels; i++) {
 		if (sio_chan_busy(&sio->channels[i]))
@@ -3242,6 +3263,11 @@ static __maybe_unused int sio_resume(struct device *dev)
 
 	if (!READ_ONCE(sio->rpm_stopped) && !READ_ONCE(sio->rtk_unavailable))
 		return 0;
+	/* Nothing restarts a crashed firmware: it stays down, powered again. */
+	if (sio_crashed_driver_stopped(sio)) {
+		WRITE_ONCE(sio->rpm_stopped, false);
+		return 0;
+	}
 
 	/*
 	 * A sibling domain (for example SPI or audio) can keep SIO's shared
@@ -3306,6 +3332,10 @@ static __maybe_unused int sio_suspend_late(struct device *dev)
 			device_set_wakeup_path(dev);
 		return 0;
 	}
+
+	/* Nothing to stop: a crashed firmware must not hold the system up. */
+	if (sio_crashed_driver_stopped(sio))
+		return 0;
 
 	for (i = 0; i < sio->nchannels; i++) {
 		if (sio_chan_busy(&sio->channels[i])) {

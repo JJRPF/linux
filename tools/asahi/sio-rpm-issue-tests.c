@@ -868,10 +868,11 @@ static int sio_stop_quiet(struct sio_chan *siochan)
 }
 #endif
 
+static bool g_crashed;
 static bool apple_rtkit_is_crashed(void *rtk)
 {
 	(void)rtk;
-	return false;
+	return g_crashed;
 }
 
 /* The model keeps no stale tags: every allocated tag waits for its reply. */
@@ -948,6 +949,7 @@ static void reset_env(struct sio_data *sio, struct device *dev, struct sio_hw_da
 	g_fail_sleep_stop = false;
 	g_fail_sleep_return = false;
 	g_fail_resume = false;
+	g_crashed = false;
 	g_unregistered = false;
 	g_rpm_barrier = false;
 	g_mailbox_off_calls = 0;
@@ -1444,7 +1446,60 @@ int main(void)
 	hw.commit_no_cpu_down = true;
 	assert(!sio_can_runtime_suspend(&sio));
 
-	printf("all 10 SIO runtime PM issue lifecycle scenarios passed\n");
+	/*
+	 * 11. The firmware of a SIO only its driver stops crashes while active:
+	 *     runtime suspend completes without asking it to stop, even with a
+	 *     channel busy, and records it stopped; resume doesn't restart it;
+	 *     no new work is admitted; remove leaves the dark mailbox alone.
+	 */
+	reset_env(&sio, &dev, &hw);
+	assert(sio_device_config(&ch->vc.chan, &cfg) == 0);
+	assert(g_config_calls == 1);
+	g_crashed = true;
+	sio_rtk_crashed(&sio, NULL, 0);
+	assert(sio.rtk_unavailable);
+	ch->pending = 1;
+	assert(sio_suspend(&dev) == 0);
+	assert(sio.rpm_stopped);
+	assert(g_stop_calls == 0);
+	ch->pending = 0;
+	assert(sio_resume(&dev) == 0);
+	assert(!sio.rpm_stopped);
+	run_autosuspend(&dev);
+	assert(dev.rpm_status == RPM_SUSPENDED);
+	assert(sio.rpm_stopped);
+	assert(g_stop_calls == 0);
+	ch->configured = false;
+	assert(sio_device_config(&ch->vc.chan, &cfg) == -EIO);
+	assert(g_reset_calls == 0);
+	assert(g_resume_calls == 0);
+	assert(g_config_calls == 1);
+	run_autosuspend(&dev);
+	assert(sio.rpm_stopped);
+	{
+		struct platform_device pdev = { .dev = dev };
+
+		pdev.dev.drvdata = &sio;
+		sio.dev = &pdev.dev;
+		sio_remove(&pdev);
+		assert(g_mailbox_off_calls == 0);
+	}
+
+	/*
+	 * 12. A SIO the sleep's commit stops keeps today's handling after a
+	 *     crash: admission stays as it was and runtime suspend still asks
+	 *     the firmware to stop.
+	 */
+	reset_env(&sio, &dev, &hw);
+	hw.stop_at_commit = true;
+	assert(sio_device_config(&ch->vc.chan, &cfg) == 0);
+	g_crashed = true;
+	sio_rtk_crashed(&sio, NULL, 0);
+	assert(!sio.rtk_unavailable);
+	run_autosuspend(&dev);
+	assert(g_stop_calls == 1);
+
+	printf("all 12 SIO runtime PM issue lifecycle scenarios passed\n");
 #else
 	printf("all 6 SIO runtime PM issue lifecycle scenarios passed\n");
 #endif

@@ -73,6 +73,8 @@ FUNCTIONS = [
     "sio_remove",
     "sio_chan_busy",
     "sio_halt_cpu",
+    "sio_crashed_driver_stopped",
+    "sio_rtk_crashed",
     "sio_suspend",
     "sio_resume",
 ]
@@ -143,6 +145,35 @@ MUTATIONS = {
     "skip-remove-mailbox-off": (
         "\t\tapple_rtkit_mailbox_off(sio->rtk);\n",
         "",
+    ),
+    "stop-crashed-firmware": (
+        "\tif (sio_crashed_driver_stopped(sio)) {\n"
+        "\t\tWRITE_ONCE(sio->rpm_stopped, true);\n"
+        "\t\treturn 0;\n"
+        "\t}\n",
+        "",
+    ),
+    "crashed-not-stopped": (
+        "\tif (sio_crashed_driver_stopped(sio)) {\n"
+        "\t\tWRITE_ONCE(sio->rpm_stopped, true);\n",
+        "\tif (sio_crashed_driver_stopped(sio)) {\n",
+    ),
+    "restart-crashed-firmware": (
+        "\tif (sio_crashed_driver_stopped(sio)) {\n"
+        "\t\tWRITE_ONCE(sio->rpm_stopped, false);\n"
+        "\t\treturn 0;\n"
+        "\t}\n",
+        "",
+    ),
+    "admit-after-crash": (
+        "\tif (!sio->hw->stop_at_commit && !sio->hw->commit_stop)\n"
+        "\t\tWRITE_ONCE(sio->rtk_unavailable, true);\n}",
+        "}",
+    ),
+    "crash-skips-commit-stop": (
+        "\treturn !sio->hw->stop_at_commit && !sio->hw->commit_stop &&\n"
+        "\t       apple_rtkit_is_crashed(sio->rtk);",
+        "\treturn apple_rtkit_is_crashed(sio->rtk);",
     ),
     "skip-remove-shutdown": (
         "\t\tif (sio->arrays) {\n"
@@ -238,6 +269,7 @@ def main():
                 "-Wextra",
                 "-Werror",
                 "-Wno-unused-function",
+                "-Wno-unused-parameter",
                 "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all",
                 "-D__packed=__attribute__((packed))",
