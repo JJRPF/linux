@@ -355,6 +355,8 @@ ASAHI_TESTS = {
                                      'leak-device', 'leak-node', 'ignore-dcp'), out())
         + [(out() + ['--ref', 'a7638d51880ce077cfb3edfa7ff638de2be74c85'], KILL)],
     'sio-engine-reset-tests.py': [([], PASS)],
+    'sio-params-tests.py': [(out(), PASS)]
+        + mutations('--mutation', ('v9-unchecked', 'v9-with-v10-sizes', 'v9-any-protocol'), out()),
     'sio-rpm-issue-tests.py': [(out(), PASS)]
         + mutations('--mutation', ('publish-while-suspended', 'skip-rpm-get',
                                      'drop-tx-pm-early', 'skip-issue-flush',

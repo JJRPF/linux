@@ -349,21 +349,35 @@ struct sio_t6030_window {
 	u64 size;
 };
 
-static const struct {
+struct sio_table_size {
 	u32 key;
 	u32 size;
-} sio_t6030_tables[] = {
+};
+
+static const struct sio_table_size sio_t6030_tables[] = {
 	{ 0x1a, 4 * 16 },	/* map ranges */
 	{ 0x1c, 9 * 8 },	/* device types */
 	{ 0x22, 6 * 36 },	/* DMA shims */
 };
 
 /*
- * 0 when the parameters hold each protocol-10 table once, at its exact size, entirely inside one
- * of the windows the boot loader mapped for the SIO; -EINVAL otherwise.
+ * The same tables for a firmware that reports protocol 9: five 32-byte DMA shim records and
+ * eight device types. A loader that remaps the SIO high builds them as a second list,
+ * apple,sio-firmware-params-v9, beside the high-window tables of the first.
+ */
+static const struct sio_table_size sio_v9_tables[] = {
+	{ 0x1a, 4 * 16 },	/* map ranges */
+	{ 0x1c, 8 * 8 },	/* device types */
+	{ 0x22, 5 * 32 },	/* DMA shims */
+};
+
+/*
+ * 0 when the parameters hold each of tables once, at its exact size, entirely inside one of the
+ * windows the boot loader mapped for the SIO; -EINVAL otherwise.
  */
 static int sio_t6030_check_params(const u32 *params, unsigned int nparams,
-				  const struct sio_t6030_window *windows, unsigned int nwindows)
+				  const struct sio_t6030_window *windows, unsigned int nwindows,
+				  const struct sio_table_size *tables, unsigned int ntables)
 {
 	unsigned int i, j, t;
 
@@ -377,20 +391,20 @@ static int sio_t6030_check_params(const u32 *params, unsigned int nparams,
 			if (params[i] == params[j])
 				return -EINVAL;
 
-	for (t = 0; t < ARRAY_SIZE(sio_t6030_tables); t++) {
+	for (t = 0; t < ntables; t++) {
 		bool have_page = false, have_size = false, inside = false;
 		u64 start = 0, size = 0, end;
 
 		for (i = 0; i < nparams; i += 2) {
-			if (params[i] == sio_t6030_tables[t].key) {
+			if (params[i] == tables[t].key) {
 				start = (u64)params[i + 1] << 12;
 				have_page = true;
-			} else if (params[i] == sio_t6030_tables[t].key + 1) {
+			} else if (params[i] == tables[t].key + 1) {
 				size = params[i + 1];
 				have_size = true;
 			}
 		}
-		if (!have_page || !have_size || size != sio_t6030_tables[t].size)
+		if (!have_page || !have_size || size != tables[t].size)
 			return -EINVAL;
 		if (check_add_overflow(start, size, &end) || end > SIO_T6030_IOVA_LIMIT)
 			return -EINVAL;
@@ -459,7 +473,8 @@ static int sio_t6030_windows(struct device_node *np, struct sio_t6030_window *wi
 }
 
 /* 0 when the node's boot tables in propname are protocol-10 tables inside its mapped windows */
-static int sio_t6030_check_node(struct device_node *np, const char *propname)
+static int sio_t6030_check_node(struct device_node *np, const char *propname,
+				const struct sio_table_size *tables, unsigned int ntables)
 {
 	struct sio_t6030_window windows[SIO_T6030_WINDOWS_MAX];
 	u32 params[2 * SIO_T6030_PARAMS_MAX];
@@ -472,12 +487,13 @@ static int sio_t6030_check_node(struct device_node *np, const char *propname)
 	nwindows = sio_t6030_windows(np, windows, ARRAY_SIZE(windows));
 	if (nwindows < 0)
 		return nwindows;
-	return sio_t6030_check_params(params, nparams, windows, nwindows);
+	return sio_t6030_check_params(params, nparams, windows, nwindows, tables, ntables);
 }
 
 static int sio_t6030_check_boot_tables(struct device *dev)
 {
-	if (sio_t6030_check_node(dev->of_node, "apple,sio-firmware-params")) {
+	if (sio_t6030_check_node(dev->of_node, "apple,sio-firmware-params", sio_t6030_tables,
+				 ARRAY_SIZE(sio_t6030_tables))) {
 		dev_err(dev, "boot tables are not for SIO protocol 10; leaving the SIO stopped\n");
 		return -ENODEV;
 	}
@@ -2788,11 +2804,24 @@ static const char *sio_dt_params_name(struct sio_data *sio)
 {
 	struct device_node *np = sio->dev->of_node;
 
+	/*
+	 * A high-window SIO's first list has the protocol-10 layout, which a protocol-9 firmware
+	 * crashes on; the loader adds the earlier tables as -v9. Without them (an older loader), the
+	 * first list as before.
+	 */
+	if (sio->protocol == 9) {
+		if (!sio_t6030_check_node(np, "apple,sio-firmware-params-v9", sio_v9_tables,
+					  ARRAY_SIZE(sio_v9_tables)))
+			return "apple,sio-firmware-params-v9";
+		return "apple,sio-firmware-params";
+	}
 	if (sio->protocol != 10)
 		return "apple,sio-firmware-params";
-	if (!sio_t6030_check_node(np, "apple,sio-firmware-params-v10"))
+	if (!sio_t6030_check_node(np, "apple,sio-firmware-params-v10", sio_t6030_tables,
+				  ARRAY_SIZE(sio_t6030_tables)))
 		return "apple,sio-firmware-params-v10";
-	if (!sio_t6030_check_node(np, "apple,sio-firmware-params"))
+	if (!sio_t6030_check_node(np, "apple,sio-firmware-params", sio_t6030_tables,
+				  ARRAY_SIZE(sio_t6030_tables)))
 		return "apple,sio-firmware-params";
 
 	sio->tables_mismatch = true;
